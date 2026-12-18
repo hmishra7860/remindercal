@@ -4,9 +4,7 @@
 // 3. remindercal-env       (Secret file)            -> Production .env file for K8s secrets
 
 pipeline {
-    agent {
-        label 'ubuntu'
-    }
+    agent any
 
     parameters {
         string(name: 'REGISTRY', defaultValue: 'docker.io/varutik332', description: 'Registry path (must be lowercase, e.g. docker.io/username)')
@@ -81,50 +79,14 @@ pipeline {
             }
         }
 
-        stage('Deploy to K3s') {
-            agent {
-                label 'linux'
-            }
-            steps {
-                withCredentials([
-                    file(credentialsId: 'k3s-kubeconfig', variable: 'KUBECONFIG'),
-                    file(credentialsId: 'remindercal-env', variable: 'ENV_FILE')
-                ]) {
-                    sh '''
-                        # 1. Apply namespace & config (Ensure placeholder Secret is removed from 00-namespace-config.yaml)
-                        kubectl apply -f k8s/00-namespace-config.yaml
+        stage('Deploy to K3s'){
 
-                        # 2. Inject secrets directly from the uploaded Jenkins Secret File
-                        kubectl -n "$K8S_NAMESPACE" create secret generic remindercal-secrets \
-                            --from-env-file="$ENV_FILE" --dry-run=client -o yaml | kubectl apply -f -
+        } 
 
-                        # 3. Deploy Database, Backend, and Frontend
-                        kubectl apply -f k8s/10-postgres.yaml -f k8s/20-backend.yaml -f k8s/30-frontend-ingress.yaml
 
-                        # 4. Update deployments with the newly built image tags
-                        kubectl -n "$K8S_NAMESPACE" set image deployment/backend backend="$BACKEND_IMAGE"
-                        kubectl -n "$K8S_NAMESPACE" set image deployment/frontend nginx="$FRONTEND_IMAGE"
-
-                        # 5. Wait for rollouts to finish
-                        kubectl -n "$K8S_NAMESPACE" rollout status statefulset/postgres --timeout=120s
-                        kubectl -n "$K8S_NAMESPACE" rollout status deployment/backend deployment/frontend --timeout=180s
-
-                        # 6. Optional Infrastructure Monitoring
-                        if [ "$DEPLOY_MONITORING" = "true" ]; then
-                            kubectl apply -f k8s/40-monitoring.yaml
-                            kubectl -n monitoring rollout status deployment/prometheus deployment/grafana --timeout=120s
-                        fi
-                    '''
-                }
-            }
             post {
                 failure {
-                    withCredentials([file(credentialsId: 'k3s-kubeconfig', variable: 'KUBECONFIG')]) {
-                        sh '''
-                            kubectl -n "$K8S_NAMESPACE" get pods -o wide || true
-                            kubectl -n "$K8S_NAMESPACE" logs deployment/backend --tail=50 || true
-                        '''
-                    }
+                    
                 }
                 success {
                     echo "Deployment successful! Access your app at: http://<your-k3s-node-ip>/"
